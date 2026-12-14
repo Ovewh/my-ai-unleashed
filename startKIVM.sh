@@ -144,7 +144,13 @@ UF_OPTS=("${SSH_SAFE_OPTS[@]}" "${KEY_OPTS[@]}")
 DEV_OPTS=("${SSH_SAFE_OPTS[@]}" "${KEY_OPTS[@]}" -o HostKeyAlgorithms=ssh-ed25519)
 
 uf()  { ssh "${UF_OPTS[@]}" "$VM_USERFACING_IP" "$@"; }
-dev() { ssh "${DEV_OPTS[@]}" "$VM_KI_IP" "$@"; }
+# -n: a remote prompt (such as the first-login password prompt) must never read this terminal unseen.
+dev() { ssh -n "${DEV_OPTS[@]}" "$VM_KI_IP" "$@"; }
+# For the few calls that send data to the VM on stdin.
+dev_stdin() { ssh -T "${DEV_OPTS[@]}" "$VM_KI_IP" "$@"; }
+
+# Until the VM password is set, IT's first-login prompt replaces every ssh session, commands included.
+FIRST_LOGIN_RE='First time use of the VM|Provide a password for your VM'
 
 load_userfacing_config() {
     if [[ ! -f "$USERFACING_DAT" ]]; then
@@ -272,21 +278,86 @@ wait_for_port() {
     done
 }
 
+vm_shell_ok() {
+    local output
+    output=$(dev 'printf "KIVM_SHELL_OK\n"' 2>/dev/null) || true
+    grep -Fxq 'KIVM_SHELL_OK' <<<"$output"
+}
+
+# One of: done failed running stale first_login unreachable unknown
+setup_state() {
+    local output rc=0 state
+    output=$(dev "if [ -f ~/.setup_done ]; then echo done
+        elif [ -f ~/.setup_failed ]; then echo failed
+        elif [ -f ~/user_setup.log ] && [ \$(( \$(date +%s) - \$(stat -c %Y ~/user_setup.log) )) -lt $STALE_AFTER ]; then echo running
+        else echo stale; fi" 2>&1) || rc=$?
+    if grep -Eq "$FIRST_LOGIN_RE" <<<"$output"; then
+        echo first_login
+        return 0
+    fi
+    (( rc != 255 )) || { echo unreachable; return 0; }
+    state=$(tail -n 1 <<<"$output")
+    case "$state" in
+        done|failed|running|stale) echo "$state" ;;
+        *) echo unknown ;;
+    esac
+}
+
+# Answer IT's first-login prompt for the user: the password is asked and checked here, so a typo
+# does not end the session, then sent on stdin, where that prompt reads it.
+set_vm_password() {
+    local pw pw2 output
+    [[ -t 0 ]] || die "The VM asks for its first-login password; rerun ./startKIVM.sh from a terminal"
+    echo
+    info "First login: choose the VM password. It is used for sudo, root and RDP on this VM."
+    info "At least 8 characters; not your MET password or any other existing password. Keep it."
+    while :; do
+        IFS= read -rsp "VM password: " pw || die "No input; abort"
+        echo
+        IFS= read -rsp "Confirm VM password: " pw2 || die "No input; abort"
+        echo
+        if (( ${#pw} < 8 )); then
+            warn "The password must be at least 8 characters long; try again"
+        elif [[ "$pw" != "$pw2" ]]; then
+            warn "The passwords do not match; try again"
+        else
+            break
+        fi
+    done
+    unset pw2
+    info "Setting the VM password"
+    # printf is a builtin: the password never appears in a command line. The command 'true' makes sure a
+    # shell never runs the piped lines if the prompt is not there.
+    output=$(printf '%s\n%s\n' "$pw" "$pw" | dev_stdin true 2>&1 | sanitize) || true
+
+    if vm_shell_ok; then
+        if printf '%s\n' "$pw" | dev_stdin 'sudo -S -k -p "" true' >/dev/null 2>&1; then
+            info "VM password set; sudo accepts it"
+        else
+            warn "VM password set, but sudo did not accept it; try 'sudo -k true' in the VM shell"
+        fi
+        unset pw
+        return 0
+    fi
+    unset pw
+
+    [[ -z "$output" ]] || printf '%s\n' "$output"
+    warn "Could not set the password automatically; answer the VM's first-login prompt yourself."
+    ssh -t "${DEV_OPTS[@]}" "$VM_KI_IP" || true
+    vm_shell_ok || die "The VM did not start a normal shell after first-login setup; check VPN/connectivity and rerun ./startKIVM.sh"
+}
+
 # Returns 1 if the VM is not usable (provisioning failed or never ran).
 wait_for_setup() {
     local state step waited=0
     info "Waiting for main.sh to finish on the VM (log: ~/user_setup.log)"
     while :; do
-        state=$(dev "if [ -f ~/.setup_done ]; then echo done
-            elif [ -f ~/.setup_failed ]; then echo failed
-            elif [ -f ~/user_setup.log ] && [ \$(( \$(date +%s) - \$(stat -c %Y ~/user_setup.log) )) -lt $STALE_AFTER ]; then echo running
-            else echo stale; fi" 2>/dev/null) \
-            || state="unreachable"
+        state=$(setup_state)
         case "$state" in
-            done|failed|running|stale|unreachable) ;;
-            *) state="unknown" ;;
-        esac
-        case "$state" in
+            first_login)
+                set_vm_password
+                continue
+                ;;
             done) return 0 ;;
             failed)
                 dev 'tail -n 40 ~/user_setup.log' 2>/dev/null | sanitize || true
@@ -326,35 +397,13 @@ ensure_work_token() {
         return 0
     fi
     # Sent via stdin so the token never appears in a command line.
-    printf '%s\n' "$token" | dev 'umask 077 && mkdir -p ~/.config/ki && cat > ~/.config/ki/gh_token'
+    printf '%s\n' "$token" | dev_stdin 'umask 077 && mkdir -p ~/.config/ki && cat > ~/.config/ki/gh_token'
     local login
     if login=$(dev 'GH_TOKEN=$(cat ~/.config/ki/gh_token) ~/.pixi/bin/gh api user --jq .login' 2>/dev/null) \
         && [[ "$login" =~ ^[A-Za-z0-9-]+$ ]]; then
         info "Work token stored; authenticated as $login"
     else
         warn "Work token stored but GitHub rejected it; rerun with --new-token"
-    fi
-}
-
-ensure_interactive_login() {
-    local output
-    output=$(dev 'printf "KIVM_SHELL_OK\\n"' 2>&1 | sanitize) || true
-    if printf '%s\n' "$output" | grep -Fxq 'KIVM_SHELL_OK'; then
-        return 0
-    fi
-
-    if [[ -n "$output" ]]; then
-        printf '%s\n' "$output"
-    fi
-    [[ -t 0 ]] || die "First login requires a terminal; rerun ./startKIVM.sh from a terminal"
-
-    info "Complete the VM's first-login password setup. That SSH session will end when setup is complete."
-    ssh -t "${DEV_OPTS[@]}" "$VM_KI_IP"
-
-    output=$(dev 'printf "KIVM_SHELL_OK\\n"' 2>&1 | sanitize) || true
-    if ! printf '%s\n' "$output" | grep -Fxq 'KIVM_SHELL_OK'; then
-        [[ -z "$output" ]] || printf '%s\n' "$output"
-        die "The VM did not start a normal shell after first-login setup; check VPN/connectivity and rerun ./startKIVM.sh"
     fi
 }
 
@@ -496,7 +545,6 @@ main() {
         new_vm
         wait_for_setup || die "Provisioning of the new VM failed; see ~/user_setup.log on the VM"
     fi
-    ensure_interactive_login
     ensure_work_token
     start_tunnel
     if $MOUNT; then

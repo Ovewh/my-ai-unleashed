@@ -4,9 +4,11 @@ Connect to the MET VPN, then run `./startKIVM.sh` from this repository on your l
 
 ## First login
 
-After the VM has finished provisioning, its first interactive login asks you to set a password. This password is used for `sudo`, root access, and RDP on the VM. Enter it at the VM prompt; the first-login session then ends automatically. `startKIVM.sh` checks that a normal shell is available and continues into the regular SSH session.
+A new VM must get a password before it accepts any other SSH session. The password is used for `sudo`, root access and RDP on the VM. `startKIVM.sh` notices when the VM is waiting for it and asks for the password on your laptop (`VM password:` / `Confirm VM password:`). Use at least 8 characters, and not your MET password or any other password you already use. A short or mismatched entry is asked again, so you are not disconnected. The script then sets the password on the VM, checks that `sudo` accepts it, and continues.
 
-If the first-login session ends but the script reports that a normal shell is not ready, run `./startKIVM.sh` again from a terminal. Do not recreate the VM just because this one-time login step was interrupted.
+If the password cannot be set automatically, the script opens the VM's own first-login prompt; enter the password there. If it still reports that a normal shell is not ready, run `./startKIVM.sh` again from a terminal. Do not recreate the VM just because this one-time step was interrupted.
+
+Until the password is set, `ssh kiwm` (and sftp/sshfs) only shows the VM's first-login prompt, which disconnects you on a password shorter than 8 characters. Use `./startKIVM.sh` for this step.
 
 ## Later logins
 
