@@ -16,4 +16,4 @@ Run `./startKIVM.sh` again to reconnect. The VM password is not the code-server 
 
 The generated `kiwm` SSH alias can also open a shell directly if `~/.ssh/config` includes `~/.ssh/config.d/ki.conf`. Use `./startKIVM.sh` when you need the code-server tunnel.
 
-The VM is deleted during the weekly Monday wipe. After a wipe, run the script to create and provision a replacement, verify the displayed host-key fingerprint, and complete first login again. VM files and its login password do not carry over.
+The VM is deleted during the weekly Monday wipe. After a wipe, run the script to create and provision a replacement, verify the displayed host-key fingerprint, and complete first login again. VM files and its login password do not carry over. See [backup.md](backup.md) for backing up and restoring your home directory and AI conversation history with `./backupKIVM.sh`.

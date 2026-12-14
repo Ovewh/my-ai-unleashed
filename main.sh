@@ -43,7 +43,7 @@ echo "KI VM setup started $(date) as $USER"
 step "apt packages"
 apt_get update
 apt_get upgrade
-apt_get install git curl ca-certificates tmux build-essential neovim unzip
+apt_get install git curl ca-certificates tmux build-essential neovim unzip rsync
 
 step "keyboard layout"
 sudo localectl set-x11-keymap no || echo "warning: could not set keyboard layout"

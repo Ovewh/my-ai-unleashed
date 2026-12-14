@@ -1,0 +1,61 @@
+# Rsync filter rules for backupKIVM.sh (first match wins).
+# Paths with a leading '/' are anchored to the VM's $HOME.
+# To add personal overrides without editing this file, create:
+#   ~/.config/ki_backup_filters.rsync
+# (merged before this file so your rules take precedence).
+
+# === 1. AI tools & conversation history (included in full, no sub-excludes) ===
++ /.claude/***
++ /.claude.json
++ /.copilot/***
++ /.gemini/***
+
+# code-server User data in full (settings, keybindings, snippets, globalStorage, etc.)
+# while excluding extensions/ and everything else under ~/.local/.
++ /.local/
++ /.local/share/
++ /.local/share/code-server/
++ /.local/share/code-server/User/***
+- /.local/share/code-server/*
+- /.local/share/*
+- /.local/*
+
+# === 2. General ~/.config/ (excluding VM-generated files and GUI/browser caches) ===
+- /.config/ki/
+- /.config/code-server/config.yaml
+- /.config/*/Cache/
+- /.config/*/CachedData/
+- /.config/*/GPUCache/
+- /.config/*/Code Cache/
+- /.config/pulse/
+- /.config/dconf/
++ /.config/***
+
+# === 3. Selected top-level dotfiles ===
++ /.gitconfig
++ /.tmux.conf
++ /.bashrc
++ /.bash_aliases
++ /.bash_profile
++ /.profile
++ /.inputrc
++ /.bash_history
++ /.vimrc
+
+# === 4. Exclude all other top-level hidden files & directories ===
+# Covers ~/.pixi/, ~/.npm-global/, ~/.npm/, ~/.cache/, ~/.setup_done, etc.
+# Anchored with '/' so nested dotfiles like <project>/.git/ and <project>/.agents/ stay included.
+- /.*
+
+# === 5. Exclude non-hidden VM-ephemeral items & reproducible project caches/envs ===
+- /user_setup.log
+- /snap/
+- **/.pixi/
+- **/node_modules/
+- **/.venv/
+- **/venv/
+- **/__pycache__/
+- **/.pytest_cache/
+- **/.mypy_cache/
+- **/.ruff_cache/
+- **/.cache/
